@@ -1,44 +1,12 @@
-# Sistemas Informáticos Industriales
+He perdido el README original donde tenia la informacio de las practicas pasadas, no entiendo como ha podido pasar pero aqui voy hacer el README de la practica 4 
 
-![UPM](https://img.shields.io/badge/UPM-ETSIDI-red)
-![Curso](https://img.shields.io/badge/Curso-2026--2027-blue)
-![Lenguaje](https://img.shields.io/badge/C-Programming-00599C?logo=c)
-![Linux](https://img.shields.io/badge/Linux-Ubuntu-E95420?logo=ubuntu)
-![Git](https://img.shields.io/badge/Git-Version%20Control-F05032?logo=git)
+27/11/2026
+Practica 4
+se trata de separar tenis en dos procesos independientes mundocliente y mundo servidor, de manera que sea el cliente el que le manda todo los datos de ejecucion (teclas pulsadas) a servidor y sea servidor el que hace todos los calculos fisicos y colisiones para despues representarlo por pantalla y re transmitir los daot a cliente y que tambien se representen en la pantalla de cliente.para ello tenemos que hacer uso de tuberias, strings, y mmap
 
-Material docente de la asignatura **Sistemas Informáticos Industriales** de la **Escuela Técnica Superior de Ingeniería y Diseño Industrial (ETSIDI)** de la **Universidad Politécnica de Madrid (UPM)**.
+la conexiones internas funcionan de la siguiente manera
 
----
+logger tiene una fifo  con servidor con el objetivo de contar los puntos (practica 2)
+servidor y cliente tienen dos fifos para comunicarse entre ellos uno coordenada y el otro teclas
+cliente se comunica con bot por mmap (Practica pasada)
 
-## 📖 Descripción
-
-Este repositorio contiene el material utilizado en las prácticas de la asignatura **Sistemas Informáticos Industriales**, incluyendo los guiones y el código de inicio.
-
-El objetivo de la asignatura es introducir en el desarrollo de aplicaciones para sistemas informáticos industriales, haciendo especial énfasis en el uso del lenguaje C y del sistema operativo Linux.
-
----
-
-## 📚 Wiki
-
-La documentación detallada de cada una de las prácticas se encuentra en la Wiki del repositorio.
-
-➡️ **Acceso a la Wiki:**  
-https://github.com/raquelcedazo/sistemas-informaticos-industriales/wiki
-
----
-
-## 🎓 Profesorado
-
-Asignatura impartida por el **Departamento de Ingeniería Eléctrica, Electrónica, Automática y Física Aplicada** de la **Universidad Politécnica de Madrid**:
-
-- **Raquel Cedazo** *(coordinadora de las prácticas)*
-- **David Álvarez**
-- **Imanol Izcara**
-
----
-
-## 🤝 Contribuciones
-
-Este repositorio tiene finalidad exclusivamente docente.
-
-Si detectas algún error o tienes alguna sugerencia de mejora, puedes comunicarlo al profesorado de la asignatura.

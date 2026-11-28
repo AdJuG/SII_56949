@@ -11,8 +11,8 @@
 Esfera::Esfera()
 {
 	radio=0.5f;
-	velocidad.x=3.0f;
-	velocidad.y=3.0f;
+	velocidad.x=10.0f;
+	velocidad.y=10.0f;
 }
 
 Esfera::~Esfera()
