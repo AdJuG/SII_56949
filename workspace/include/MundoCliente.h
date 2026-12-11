@@ -9,12 +9,12 @@
 #include "Esfera.h"
 #include "Raqueta.h"
 #include "DatosMemsCompartida.h"
+#include "Socket.h"
 
-class MundoCliente  
+class MundoCliente
 {
 private:
-    int fd_fifo_estado;      // FIFO servidor -> cliente (lectura de coordenadas)
-    int fd_fifo_comandos;    // FIFO cliente -> servidor (escritura de teclas)
+    Socket servidor;         // Socket de comunicación con el servidor
     int puntos1;
     int puntos2;
     DatosMemCompartida* pMemCompartida = nullptr;
@@ -22,12 +22,12 @@ private:
 public:
     void Init();
     MundoCliente();
-    virtual ~MundoCliente();	
-	
-    void InitGL();	
+    virtual ~MundoCliente();
+
+    void InitGL();
     void OnKeyboardDown(unsigned char key, int x, int y);
     void OnTimer(int value);
-    void OnDraw();	
+    void OnDraw();
 
     Esfera esfera;
     std::vector<Plano> paredes;

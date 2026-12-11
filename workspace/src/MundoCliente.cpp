@@ -11,24 +11,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIFO_ESTADO "/tmp/fifo_estado_tenis"
-#define FIFO_COMANDOS "/tmp/fifo_comandos_tenis"
+#define IP_SERVIDOR "127.0.0.1"
+#define PUERTO 3500
 
 MundoCliente::MundoCliente()
 {
-    fd_fifo_estado = -1;
-    fd_fifo_comandos = -1;
     pMemCompartida = nullptr;
     Init();
 }
 
 MundoCliente::~MundoCliente()
 {
-    if (fd_fifo_estado >= 0) close(fd_fifo_estado);
-    if (fd_fifo_comandos >= 0) {
-        close(fd_fifo_comandos);
-        unlink(FIFO_COMANDOS); // El cliente creó esta FIFO, el cliente la borra
-    }
+    servidor.Close();
     if (pMemCompartida != nullptr && pMemCompartida != MAP_FAILED) {
         munmap(pMemCompartida, sizeof(DatosMemCompartida));
     }
@@ -40,7 +34,7 @@ void MundoCliente::InitGL()
     glEnable(GL_LIGHTING);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_COLOR_MATERIAL);
-	
+
     glMatrixMode(GL_PROJECTION);
     gluPerspective(40.0, 800/600.0f, 0.1, 150);
 }
@@ -68,9 +62,9 @@ static void print(const char *mensaje, int x, int y, float r, float g, float b)
     glColor3f(r, g, b);
     glRasterPos3f(x, glutGet(GLUT_WINDOW_HEIGHT) - 18 - y, 0);
     int len = strlen(mensaje);
-    for (int i = 0; i < len; i++) 
+    for (int i = 0; i < len; i++)
         glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, mensaje[i]);
-		
+
     glMatrixMode(GL_TEXTURE);
     glPopMatrix();
 
@@ -87,9 +81,9 @@ void MundoCliente::OnDraw()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    glMatrixMode(GL_MODELVIEW);	
+    glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
-	
+
     gluLookAt(0.0, 0, 17,
               0.0, 0.0, 0.0,
               0.0, 1.0, 0.0);
@@ -113,29 +107,20 @@ void MundoCliente::OnDraw()
 }
 
 void MundoCliente::OnTimer(int value)
-{	
-    // 1. Leer todas las coordenadas pendientes de la FIFO sin bloquear GLUT
-    if (fd_fifo_estado >= 0) {
-        // Activar modo no bloqueante para drenar el búfer hasta el último frame
-        int flags = fcntl(fd_fifo_estado, F_GETFL, 0);
-        fcntl(fd_fifo_estado, F_SETFL, flags | O_NONBLOCK);
-
-        char cad[200];
-        int n;
-        while ((n = read(fd_fifo_estado, cad, sizeof(cad))) > 0) {
-            sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
-                   &esfera.centro.x, &esfera.centro.y,
-                   &jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
-                   &jugador2.x1, &jugador2.y1, &jugador2.x2, &jugador2.y2,
-                   &puntos1, &puntos2);
-        }
-
-        if (n == 0) {
-            // El servidor cerró la conexión (fin de partida)
-            exit(0);
-        }
-        // Si n == -1 y errno == EAGAIN, simplemente no había datos nuevos aún; GLUT sigue fluido
+{
+    // 1. Recibir coordenadas del servidor por el socket
+    char cad[200];
+    int total = 0;
+    while (total < (int)sizeof(cad)) {        // TCP es un flujo: completar los 200 bytes
+        int n = servidor.Receive(cad + total, sizeof(cad) - total);
+        if (n <= 0) exit(0);                  // Servidor cerrado (fin de partida)
+        total += n;
     }
+    sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
+           &esfera.centro.x, &esfera.centro.y,
+           &jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
+           &jugador2.x1, &jugador2.y1, &jugador2.x2, &jugador2.y2,
+           &puntos1, &puntos2);
 
     // 2. Memoria Compartida para comunicación con el BOT (enviar tecla solo si cambia de estado)
     static int ultima_accion = -2;
@@ -160,34 +145,29 @@ void MundoCliente::OnKeyboardDown(unsigned char key, int x, int y)
 {
     if (key == 27) exit(0); // Cerrar limpiamente con ESC
 
-    if (fd_fifo_comandos >= 0) {
-        char cad[100];
-        sprintf(cad, "%c", key);
-        write(fd_fifo_comandos, cad, sizeof(cad));
-    }
+    char cad[10];
+  sprintf(cad, "%c", key);
+  servidor.Send(cad, strlen(cad) + 1);
 }
-
 
 void MundoCliente::Init()
 {
     puntos1 = 0;
     puntos2 = 0;
 
-    // 1. Abrir FIFO de estado en modo lectura (creada por el servidor)
-    fd_fifo_estado = open(FIFO_ESTADO, O_RDONLY);
-    if (fd_fifo_estado < 0) {
-        perror("[CLIENTE] Error al abrir FIFO_ESTADO (¿Arrancaste el servidor primero?)");
-    }
+    // 1. Pedir el nombre por teclado
+    char nombre[100];
+    printf("Introduce tu nombre: ");
+    fflush(stdout);
+    scanf("%99s", nombre);
 
-    // 2. Crear FIFO de comandos y abrirla en modo escritura
-    unlink(FIFO_COMANDOS);
-    if (mkfifo(FIFO_COMANDOS, 0666) < 0) {
-        perror("[CLIENTE] Error al crear FIFO_COMANDOS");
+    // 2. Conectar con el servidor y enviarle el nombre
+    char ip[] = IP_SERVIDOR;
+    if (servidor.Connect(ip, PUERTO) < 0) {
+        fprintf(stderr, "[CLIENTE] No se pudo conectar al servidor (¿está arrancado?)\n");
+        exit(1);
     }
-    fd_fifo_comandos = open(FIFO_COMANDOS, O_WRONLY);
-    if (fd_fifo_comandos < 0) {
-        perror("[CLIENTE] Error al abrir FIFO_COMANDOS");
-    }
+    servidor.Send(nombre, strlen(nombre) + 1);
 
     // 3. Archivo Proyectado en Memoria para el Bot
     int fd_mem = open("/tmp/memoria_tenis", O_RDWR | O_CREAT | O_TRUNC, 0666);

@@ -9,34 +9,48 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <signal.h>
+#include <string>
 
-#define FIFO_ESTADO "/tmp/fifo_estado_tenis"
-#define FIFO_COMANDOS "/tmp/fifo_comandos_tenis"
+#define IP_SERVIDOR "127.0.0.1"
+#define PUERTO 3500
 #define FIFO_LOGGER "/tmp/fifo_tenis"
+
+struct ArgsCliente {
+    MundoServidor* mundo;
+    int indice;
+};
 
 void* hilo_comandos(void* d)
 {
+    ArgsCliente* a = (ArgsCliente*) d;
+    MundoServidor* p = a->mundo;
+    int indice = a->indice;
+    delete a;
+
+    p->RecibeComandosJugador(indice);
+    return NULL;
+}
+
+void* hilo_conexiones(void* d)
+{
     MundoServidor* p = (MundoServidor*) d;
-    p->RecibeComandosJugador();
+    p->GestionaConexiones();
     return NULL;
 }
 
 MundoServidor::MundoServidor()
 {
     fd_fifo_logger = -1;
-    fd_fifo_estado = -1;
-    fd_fifo_comandos = -1;
     Init();
 }
 
 MundoServidor::~MundoServidor()
 {
     if (fd_fifo_logger >= 0) close(fd_fifo_logger);
-    if (fd_fifo_estado >= 0) {
-        close(fd_fifo_estado);
-        unlink(FIFO_ESTADO); // El servidor creó esta FIFO, el servidor la borra
-    }
-    if (fd_fifo_comandos >= 0) close(fd_fifo_comandos);
+    for (size_t i = 0; i < conexiones.size(); i++)
+        conexiones[i].Close();
+    servidor.Close();
 }
 
 void MundoServidor::InitGL()
@@ -117,8 +131,39 @@ void MundoServidor::OnDraw()
     glutSwapBuffers();
 }
 
+void MundoServidor::EnviaEstado()
+{
+    char cad[200];
+    memset(cad, 0, sizeof(cad));
+    sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
+            esfera.centro.x, esfera.centro.y,
+            jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
+            jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
+            puntos1, puntos2);
+
+    pthread_mutex_lock(&mtx);
+    for (size_t i = 0; i < conexiones.size(); i++)
+        conexiones[i].Send(cad, sizeof(cad));
+    pthread_mutex_unlock(&mtx);
+}
+
 void MundoServidor::OnTimer(int value)
 {	
+    //He añadido para que cuando se inicie servidor espere a ambos clientes ppara que la fisicas empiecen
+  
+    // Comprobar si ya están los 2 jugadores conectados
+    pthread_mutex_lock(&mtx);
+    int num_clientes = conexiones.size();
+    pthread_mutex_unlock(&mtx);
+
+    if (num_clientes < 2) {
+        // Seguimos enviando el estado inicial (pelota quieta en el centro)
+        // para que el primer cliente conectado vea la pista mientras espera
+        EnviaEstado();
+        return;
+    }
+    
+    
     jugador1.Mueve(0.025f);
     jugador2.Mueve(0.025f);
     esfera.Mueve(0.025f);
@@ -152,14 +197,7 @@ void MundoServidor::OnTimer(int value)
         }
 
         if (puntos2 >= 3) {
-            // Enviar último estado antes de salir
-            char cad[200];
-            sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
-                    esfera.centro.x, esfera.centro.y,
-                    jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
-                    jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
-                    puntos1, puntos2);
-            if (fd_fifo_estado >= 0) write(fd_fifo_estado, cad, sizeof(cad));
+            EnviaEstado();
             exit(0);
         }
     }
@@ -183,53 +221,82 @@ void MundoServidor::OnTimer(int value)
         }
 
         if (puntos1 >= 3) {
-            char cad[200];
-            sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
-                    esfera.centro.x, esfera.centro.y,
-                    jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
-                    jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
-                    puntos1, puntos2);
-            if (fd_fifo_estado >= 0) write(fd_fifo_estado, cad, sizeof(cad));
+            EnviaEstado();
             exit(0);
         }
     }
 
-    // Enviar estado actual al cliente
-    if (fd_fifo_estado >= 0) {
-        char cad[200];
-        sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
-                esfera.centro.x, esfera.centro.y,
-                jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
-                jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
-                puntos1, puntos2);
-        write(fd_fifo_estado, cad, sizeof(cad));
-    }
+    // Enviar estado actual a los clientes conectados
+    EnviaEstado();
 }
 
 void MundoServidor::OnKeyboardDown(unsigned char key, int x, int y)
 {
-   if (key == 27) exit(0); // Cerrar limpiamente con ESC
-   // El control del teclado se gestiona desde el cliente a través del hilo
+    if (key == 27) exit(0); // Cerrar limpiamente con ESC
 }
 
-void MundoServidor::RecibeComandosJugador()
+void MundoServidor::GestionaConexiones()
 {
     while (1) {
-        usleep(10);
-        char cad[100];
-        if (fd_fifo_comandos >= 0) {
-            int n = read(fd_fifo_comandos, cad, sizeof(cad));
-            if (n > 0) {
-                unsigned char key;
-                sscanf(cad, "%c", &key);
-                if (key == 's') jugador1.velocidad.y = -4;
-                if (key == 'w') jugador1.velocidad.y = 4;
-                if (key == 'l') jugador2.velocidad.y = -4;
-                if (key == 'o') jugador2.velocidad.y = 4;
-                if (key == 'x') jugador1.velocidad.y = 0; // Parada enviada por el bot
+        Socket cliente = servidor.Accept();   // Bloqueante
+
+        char nombre[100];
+        memset(nombre, 0, sizeof(nombre));
+        if (cliente.Receive(nombre, sizeof(nombre) - 1) <= 0) {
+            usleep(100000);
+            continue;
+        }
+
+        pthread_mutex_lock(&mtx);
+        if (conexiones.size() >= 2) {         // Solo hay dos raquetas
+            pthread_mutex_unlock(&mtx);
+            printf("[SERVIDOR] Partida llena, rechazado: %s\n", nombre);
+            cliente.Close();
+            continue;
+        }
+        conexiones.push_back(cliente);
+        nombres.push_back(nombre);
+        int indice = conexiones.size() - 1;
+        pthread_mutex_unlock(&mtx);
+
+        printf("[SERVIDOR] Cliente %d conectado: %s\n", indice, nombre);
+
+        ArgsCliente* a = new ArgsCliente{this, indice};
+        pthread_t th;
+        pthread_create(&th, NULL, hilo_comandos, a);
+        pthread_detach(th);
+    }
+}
+
+void MundoServidor::RecibeComandosJugador(int indice)
+{
+    pthread_mutex_lock(&mtx);
+    Socket s = conexiones[indice];
+    pthread_mutex_unlock(&mtx);
+
+    // El cliente 0 controla jugador1 y el cliente 1 jugador2
+    Raqueta* r = (indice == 0) ? &jugador1 : &jugador2;
+
+    char cad[100];
+    while (1) {
+        int n = s.Receive(cad, sizeof(cad));
+        if (n <= 0) break;
+        for (int i = 0; i < n; i++) {
+            if (indice == 0) {
+                // Solo Jugador 1 (izquierda) acepta W y S
+                if (cad[i] == 'w') r->velocidad.y = 4;
+                if (cad[i] == 's') r->velocidad.y = -4;
+                if (cad[i] == 'x') r->velocidad.y = 0;
+            } else if (indice == 1) {
+                // Solo Jugador 2 (derecha) acepta O y L
+                if (cad[i] == 'o') r->velocidad.y = 4;
+                if (cad[i] == 'l') r->velocidad.y = -4;
             }
+            
         }
     }
+    printf("[SERVIDOR] Cliente %d desconectado\n", indice);
+    r->velocidad.y = 0;
 }
 
 void MundoServidor::Init()
@@ -243,25 +310,14 @@ void MundoServidor::Init()
         perror("[SERVIDOR] Aviso: No se pudo abrir la FIFO del logger");
     }
 
-    // 2. FIFO de estado (Servidor -> Cliente): el servidor la crea y abre en escritura
-    unlink(FIFO_ESTADO);
-    if (mkfifo(FIFO_ESTADO, 0666) < 0) {
-        perror("[SERVIDOR] Error al crear FIFO_ESTADO");
+    // 2. Inicializar servidor de sockets y lanzar hilo de aceptación de clientes
+    if (servidor.InitServer((char*)IP_SERVIDOR, PUERTO) < 0) {
+        perror("[SERVIDOR] Error al iniciar el servidor de sockets");
+    } else {
+        printf("[SERVIDOR] Escuchando en %s:%d...\n", IP_SERVIDOR, PUERTO);
+        pthread_create(&thid_conexiones, NULL, hilo_conexiones, this);
+        pthread_detach(thid_conexiones);
     }
-    printf("[SERVIDOR] Esperando a que se conecte el cliente...\n");
-    fd_fifo_estado = open(FIFO_ESTADO, O_WRONLY);
-    if (fd_fifo_estado < 0) {
-        perror("[SERVIDOR] Error al abrir FIFO_ESTADO");
-    }
-
-    // 3. FIFO de comandos (Cliente -> Servidor): el cliente la crea, el servidor la abre en lectura
-    fd_fifo_comandos = open(FIFO_COMANDOS, O_RDONLY);
-    if (fd_fifo_comandos < 0) {
-        perror("[SERVIDOR] Error al abrir FIFO_COMANDOS");
-    }
-
-    // 4. Lanzar el hilo de lectura de comandos
-    pthread_create(&thid1, NULL, hilo_comandos, this);
 
     // Inicialización del escenario
     Plano p;

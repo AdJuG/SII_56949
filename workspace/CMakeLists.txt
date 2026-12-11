@@ -8,14 +8,9 @@ SET(COMMON_SRCS
     src/Plano.cpp
     src/Raqueta.cpp
     src/Vector2D.cpp
+    src/Socket.cpp
 )
 
-# Ejecutables Servidor y Cliente (Práctica 4)
-ADD_EXECUTABLE(servidor src/servidor.cpp src/MundoServidor.cpp ${COMMON_SRCS})
-TARGET_LINK_LIBRARIES(servidor glut GL GLU pthread)
-
-ADD_EXECUTABLE(cliente src/cliente.cpp src/MundoCliente.cpp ${COMMON_SRCS})
-TARGET_LINK_LIBRARIES(cliente glut GL GLU)
 
 # Nuevo Logger (Práctica 2)
 ADD_EXECUTABLE(logger src/logger.cpp)
@@ -23,3 +18,12 @@ ADD_EXECUTABLE(logger src/logger.cpp)
 # Programa bot para la Práctica 3
 add_executable(bot src/bot.cpp)
 target_include_directories(bot PRIVATE include)
+
+# Ejecutables Servidor y Cliente (Práctica 4 y 5)
+ADD_EXECUTABLE(servidor src/servidor.cpp src/MundoServidor.cpp src/Socket.cpp ${COMMON_SRCS})
+TARGET_LINK_LIBRARIES(servidor glut GL GLU pthread)
+
+ADD_EXECUTABLE(cliente src/cliente.cpp src/MundoCliente.cpp src/Socket.cpp ${COMMON_SRCS})
+TARGET_LINK_LIBRARIES(cliente glut GL GLU)
+
+
